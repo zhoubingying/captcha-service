@@ -1,0 +1,57 @@
+version: '3.8'
+
+services:
+  captcha-service:
+    image: harbor.icheer.cn/base/captcha-service:ubuntu-24.04
+    # build: .
+    container_name: captcha-service
+    ports:
+      - "3000:3000"
+    environment:
+      - APP_ENV=production
+      - LOG_LEVEL=info
+      - RUST_LOG=info
+      - CAPTCHA_EXPIRE_SECONDS=300
+      - CAPTCHA_CACHE_SIZE=10000
+    volumes:
+      - ./captchas:/app/captchas
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - captcha-network
+
+  dapr-sidecar:
+    image: daprio/dapr:1.17.6
+    container_name: dapr-sidecar-captcha
+    depends_on:
+      captcha-service:
+        condition: service_healthy
+    ports:
+      - "3500:3500"
+      - "50001:50001"
+    command: [
+      "./daprd",
+      "--app-id", "captcha-service",
+      "--app-port", "3000",
+      "--app-channel-address", "captcha-service",   # ⭐ 修正：正确的参数名
+      "--dapr-http-port", "3500",
+      "--dapr-grpc-port", "50001",
+      "--log-level", "debug",
+      "--app-health-check-path", "/health",
+      "--app-health-probe-interval", "5",
+      "--app-health-probe-timeout", "10",
+      "--app-health-threshold", "5",
+      "--app-protocol", "http",
+      "--dapr-listen-addresses", "0.0.0.0"
+    ]
+    networks:
+      - captcha-network
+
+networks:
+  captcha-network:
+    driver: bridge
